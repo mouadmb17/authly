@@ -1,62 +1,60 @@
 # AUTHLY
 
-Reconstructed full-stack source edition: visual ABAC policy builder, server-side PDP simulator, and enterprise-style audit console. The earlier generated ZIP was not available across turns; this is a new source implementation, not a byte-for-byte copy.
+Local full-stack ABAC prototype with policy builder, live PDP simulator, audit console and fictional users. Python 3.10+, no dependencies.
 
-## Run
-
-Requires Python 3.10+. No dependencies or build step.
+## Run the complete app
 
 ```sh
-python server.py
+python main.py
 ```
 
-Open http://127.0.0.1:8000. Loopback-only demo mode seeds two policies, generates an ephemeral admin token, and persists changes in `authly.db`.
+Open http://127.0.0.1:8000. **Use main.py**, not the legacy server.py entrypoint. Keep server.py, app.html, main.py, demo.js and demo_data.py together. The extended handler reads HTML explicitly as UTF-8 for Windows.
 
-## Features
+## Fictional identities
 
-- Responsive dashboard with actual stored metrics and recent-decision chart.
-- Visual policy conditions, typed JSON values, ALL/ANY matching, active/draft/disabled status, search, versioned updates and delete confirmations.
-- Subject/resource/action/environment inputs; deny-by-default and deny-overrides. Missing attributes fail comparisons except `exists: false`.
-- JSON request editor, sample scenarios, debounced live evaluation and condition-level decision traces. All evaluations are audited.
-- Searchable audit events, type/decision filters, pagination, full payload inspection, CSV export and SHA-256 chain verification.
-- Server-derived tenants and admin/analyst/viewer roles. Analysts evaluate/export; viewers read; admins also manage policies.
-- Serialized SQLite writes; policy mutations and decision audit records commit atomically. Append-only audit triggers.
+Navigation: **Fictional users**.
 
-## Token mode
+| Local demo operator | Workspace role |
+|---|---|
+| Lucia Vega | admin: policies, evaluations, audit, export |
+| Diego Torres | analyst: evaluations, audit, export |
+| Nora Campos | viewer: read only |
 
-Disable demo and configure `AUTHLY_TOKENS` as a JSON mapping of random bearer secrets to principals:
+Use **Use demo session** to switch locally. Tokens are random per server startup; no credentials are committed. Demo login requires loopback and is disabled in non-demo mode.
+
+Six separate subjects (not login accounts): Alex Morgan, Sara Vidal, Omar Ruiz, Elena Soto, Ines Costa and Bruno Gil. All addresses use example.com. Selecting a subject copies attributes into the simulator and never changes your signed-in operator.
+
+Six scenarios cover engineering allow, restricted deny, finance below/above 10000, contractor production deny and default deny. Expected results assume unmodified initial policies. The evaluate button is above the editor.
+
+## Data
+
+SQLite authly.db stores policies, audit and demo subjects. First demo startup creates two base policies plus three extension policies (one draft), six subjects and six labeled sample decisions. Extension seeding runs once transactionally and preserves existing records and policy edits. Metrics include labeled seed events. No real personal data is imported. Do not commit databases or secrets.
+
+## Non-demo configuration
 
 ```sh
 export AUTHLY_DEMO=0
-export AUTHLY_TOKENS='{"REPLACE_WITH_RANDOM_SECRET":{"tenant":"acme","name":"Admin","role":"admin"}}'
-python server.py
+export AUTHLY_TOKENS='{"REPLACE_WITH_RANDOM_SECRET":{"tenant":"your-workspace","name":"Admin","role":"admin"}}'
+python main.py
 ```
 
-Additional settings: `HOST` (default 127.0.0.1), `PORT` (8000), `AUTHLY_DB` (authly.db next to server). Never commit tokens or databases. Browser tokens live in sessionStorage.
+HOST defaults to 127.0.0.1, PORT to 8000, AUTHLY_DB to authly.db beside the server. Demo mode must bind to loopback. Configured principals need tenant, name and role (admin/analyst/viewer). No demo directory, login or seed is enabled in non-demo mode.
 
 ## API
 
-Bearer authentication except `/api/health` and loopback `/api/demo`.
+Bearer auth; writes require application/json. Core: /api/me, /api/policies, /api/policies/{id}, /api/decide, /api/stats, /api/audit, /api/audit/export and /api/audit/verify. Updates/deletes require the current policy version. Audit supports q/kind/decision/offset/limit. CSV exports are audited. Decisions accept {"context":{"subject":{},"resource":{},"action":"read","environment":{}}}.
 
-- GET /api/me, /api/policies, /api/stats
-- POST /api/policies (name, effect, status, match, conditions)
-- PUT /api/policies/{id} (same fields plus current version)
-- DELETE /api/policies/{id} with JSON {"version":1}
-- POST /api/decide with JSON {"context":{"subject":{},"resource":{},"action":"read","environment":{}}}
-- GET /api/audit?q=&kind=&decision=&offset=0&limit=20
-- POST /api/audit/export with the same filters and JSON {} (all matches)
-- GET /api/audit/verify
+Extended demo: GET /api/demo-data (authenticated acme workspace; no tokens in directory), POST /api/demo-login with {"id":"demo_analyst"} (loopback only). Health and loopback demo bootstrap are unauthenticated.
 
-Mutations require application/json. CSV exports are themselves audited.
-
-## Tests
+## Tests and Docker
 
 ```sh
-python -m unittest -v test_authly
+python -m unittest -v test_authly test_demo
+docker build -t authly .
 ```
 
-## Production boundaries
+Docker uses non-demo mode: supply AUTHLY_TOKENS, publish port 8000 and mount persistent storage at /data. The patch was checked with three fixture tests, Python compilation and node --check. HTTP integration tests are included but were not executed for this update; browser rendering and Docker were not tested.
 
-Functional local application, not a certified or production-hardened SaaS. Python's standard-library HTTP server is for development. Add production hosting/TLS, SSO/OIDC, short-lived credentials, trusted attribute providers, policy enforcement in consuming applications, rate limiting, indexed storage, backups, monitoring, redaction and retention controls before production. Caller-supplied simulator attributes are not verified identity claims.
+## Limits
 
-Audit chains and triggers are not immutable storage: an administrator can rewrite or truncate them. Use external signed checkpoints and WORM storage for stronger evidence. Audit payloads contain raw attributes and traces; use synthetic data. Metrics and audit filtering scan tenant history and are not optimized for large deployments. Live evaluation is debounced HTTP; dashboard/audit refresh uses five-second polling, not WebSockets. No billing, invitations, SSO, nested policy groups, external enforcement, or compliance certification is included. Browser rendering and Docker were not tested.
+This is a reconstructed functional prototype, not a certified enterprise SaaS. No registration, passwords, invitations, SSO, billing or production user directory. Static tokens and caller-supplied simulator attributes are not production identity verification. Add TLS/production hosting, trusted attribute sources, enforcement in consuming apps, rate limits, scalable indexed storage, backups, monitoring, redaction and retention controls. Local audit chains are not immutable: database administrators can rewrite/truncate them. Use external signed checkpoints and WORM storage for stronger evidence. Audit contains raw attributes; use synthetic data. Live evaluation uses debounced HTTP; dashboard/audit refresh polls every five seconds. No claim of compliance or production readiness.
