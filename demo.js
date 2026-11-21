@@ -1,27 +1,28 @@
-/* Local demo UX; workspace roles are distinct from simulated subject attributes. */
+/* Workspace UI extension. Authentication restrictions remain server-side. */
 (() => {
   let directory;
-  const originalRender = render;
+  const baseRender = render;
   const style = document.createElement('style');
-  style.textContent = '.demo-banner{background:#fff8e9;border:1px solid #eadfbc;padding:12px 16px;border-radius:7px;margin-bottom:20px;color:#917941;font-size:12px;line-height:1.7}.demo-actions{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}.demo-actions select{max-width:100%}.demo-badge{font-size:10px;color:#b8c9dc;line-height:1.8}.demo-table td{white-space:normal}.demo-table small{overflow-wrap:anywhere}@media(max-width:650px){.demo-badge{display:none}}';
+  style.textContent = '.user-tools{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}.user-tools select{max-width:100%}.user-table td{white-space:normal}.user-table small{overflow-wrap:anywhere}.account-actions{display:flex;gap:15px;flex-wrap:wrap}.current-user{font-size:10px;color:#249379}.users-summary{display:flex;gap:12px;flex-wrap:wrap;margin:0 0 20px}.users-summary span{border:1px solid #e4eaf2;background:white;padding:10px 14px;border-radius:6px;color:#8191a6;font-size:12px}';
   document.head.append(style);
+  const roleName = role => ({admin:'Administrador',analyst:'Analista',viewer:'Solo lectura'}[role] || role);
 
   async function data() {
     if (!directory) directory = await api('demo-data');
     return directory;
   }
-  function restoreDemoContext(scenario) {
+  function loadRequest(scenario) {
     context = JSON.stringify(scenario.context, null, 2);
     result = undefined;
     go('simulator');
     if (analyst()) run();
   }
-  async function selectSession(id) {
-    if (!confirm('Switch to this fictional local demo operator?')) return;
+  async function switchUser(user) {
+    if (!confirm('Cambiar de usuario a ' + user.name + '?')) return;
     try {
-      const r = await fetch('/api/demo-login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id})});
-      const payload = await r.json();
-      if (!r.ok) throw Error(payload.error);
+      const response = await fetch('/api/demo-login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:user.id})});
+      const payload = await response.json();
+      if (!response.ok) throw Error(payload.error);
       sessionStorage.setItem('authly', payload.token);
       location.reload();
     } catch (error) { toast(error.message); }
@@ -30,13 +31,16 @@
     try {
       const d = await data();
       if (page !== 'users') return;
-      $('#content').innerHTML = `<div class="demo-banner">All names, email addresses and requests below are fictional. Console operators control AUTHLY; subjects are only attributes used in simulated decisions. Selecting a subject does not change your session.</div><section class="panel"><h2>Demo console operators</h2><p>Admin manages policies; analyst evaluates and exports; viewer reads only. Local demo switching is not production authentication.</p><div class="scroll"><table class="demo-table"><tr><th>NAME</th><th>WORKSPACE ROLE</th><th>ACTION</th></tr>${d.operators.map(u => `<tr><td>${e(u.name)}</td><td>${pill(u.role)}</td><td>${d.local_login ? `<button class="secondary" data-session="${e(u.id)}">Use demo session</button>` : 'Local login unavailable'}</td></tr>`).join('')}</table></div></section><section class="panel"><h2>Fictional authorization subjects</h2><p>No passwords or login accounts exist for these subjects.</p><div class="scroll"><table class="demo-table"><tr><th>SUBJECT</th><th>DEPARTMENT</th><th>SUBJECT ROLE</th><th>TYPE</th><th></th></tr>${d.subjects.map(u => `<tr><td>${e(u.name)}<small>${e(u.email)}</small><small>${e(u.id)}</small></td><td>${e(u.department)}</td><td>${e(u.role)}</td><td>${e(u.type)}</td><td><button class="secondary" data-subject="${e(u.id)}">Simulate request</button></td></tr>`).join('')}</table></div></section><section class="panel"><h2>Ready-to-run scenarios</h2><p>Expected outcomes assume the initial active policies have not been modified.</p><div class="demo-actions">${d.scenarios.map((s,i) => `<button class="secondary" data-scenario="${i}">${e(s.name)}</button>`).join('')}</div></section>`;
-      $$('[data-session]').forEach(b => b.onclick = () => selectSession(b.dataset.session));
-      $$('[data-subject]').forEach(b => b.onclick = () => {
-        const subject = d.subjects.find(u => u.id === b.dataset.subject);
-        restoreDemoContext({context:{subject, resource:{id:'project_atlas',classification:'internal'}, action:'read', environment:{device_trusted:true}}});
+      $('#content').innerHTML = `<div class="users-summary"><span>${d.operators.length} usuarios del workspace</span><span>${d.subjects.length} sujetos de autorizacion</span><span>${d.scenarios.length} solicitudes guardadas</span></div><section class="panel"><h2>Usuarios del workspace</h2><p>Los permisos del workspace determinan quien puede gestionar politicas, evaluar solicitudes o consultar auditoria.</p><div class="scroll"><table class="user-table"><tr><th>NOMBRE</th><th>PERMISO EN AUTHLY</th><th>SESION</th><th></th></tr>${d.operators.map(u => {
+        const current = me.name === u.name && me.role === u.role;
+        return `<tr><td>${e(u.name)}</td><td>${e(roleName(u.role))}</td><td>${current ? '<span class="current-user">Sesion actual</span>' : 'Disponible'}</td><td>${current ? '' : d.local_login ? `<button class="secondary" data-session="${e(u.id)}">Cambiar usuario</button>` : '<span class="muted">Cambio de sesion no disponible</span>'}</td></tr>`;
+      }).join('')}</table></div></section><section class="panel"><h2>Directorio de sujetos</h2><p>Selecciona una identidad para evaluar sus atributos. Esto no cambia tu sesion de AUTHLY.</p><div class="scroll"><table class="user-table"><tr><th>IDENTIDAD</th><th>DEPARTAMENTO</th><th>ROL DEL SUJETO</th><th>TIPO</th><th></th></tr>${d.subjects.map(u => `<tr><td>${e(u.name)}<small>${e(u.email)}</small><small>${e(u.id)}</small></td><td>${e(u.department)}</td><td>${e(u.role)}</td><td>${e(u.type)}</td><td><button class="secondary" data-subject="${e(u.id)}">Evaluar acceso</button></td></tr>`).join('')}</table></div></section><section class="panel"><h2>Solicitudes guardadas</h2><p>Carga una solicitud y consulta la decision de tus politicas activas.</p><div class="user-tools">${d.scenarios.map((s,i) => `<button class="secondary" data-scenario="${i}">${e(s.name)}</button>`).join('')}</div></section>`;
+      $$('[data-session]').forEach(button => button.onclick = () => switchUser(d.operators.find(u => u.id === button.dataset.session)));
+      $$('[data-subject]').forEach(button => button.onclick = () => {
+        const subject = d.subjects.find(u => u.id === button.dataset.subject);
+        loadRequest({context:{subject,resource:{id:'project_atlas',classification:'internal'},action:'read',environment:{device_trusted:true}}});
       });
-      $$('[data-scenario]').forEach(b => b.onclick = () => restoreDemoContext(d.scenarios[Number(b.dataset.scenario)]));
+      $$('[data-scenario]').forEach(button => button.onclick = () => loadRequest(d.scenarios[Number(button.dataset.scenario)]));
     } catch (error) { toast(error.message); }
   }
   async function simulatorTools() {
@@ -45,51 +49,52 @@
     if (actions && editor) {
       actions.style.cssText = 'justify-content:flex-start;position:sticky;top:0;background:white;padding:10px 0;z-index:2;margin:10px 0';
       editor.parentNode.insertBefore(actions, editor);
-      $('#run').textContent = 'Evaluar solicitud / Evaluate request';
+      $('#run').textContent = 'Evaluar solicitud';
     }
     if (!me.demo || me.tenant !== 'acme') return;
     try {
       const d = await data();
       if (page !== 'simulator' || !$('#context')) return;
       const tools = document.createElement('div');
-      tools.className = 'demo-actions';
-      tools.innerHTML = `<select id="demo-scenario" aria-label="Load a fictional scenario"><option value="">Load fictional scenario...</option>${d.scenarios.map((s,i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select><button class="secondary" id="demo-directory">View fictional users</button>`;
+      tools.className = 'user-tools';
+      tools.innerHTML = `<select id="saved-request" aria-label="Cargar solicitud guardada"><option value="">Cargar solicitud guardada...</option>${d.scenarios.map((s,i) => `<option value="${i}">${e(s.name)}</option>`).join('')}</select><button class="secondary" id="open-users">Ver usuarios</button>`;
       $('#context').parentNode.insertBefore(tools, $('#context'));
-      $('#demo-scenario').onchange = event => { if (event.target.value !== '') restoreDemoContext(d.scenarios[Number(event.target.value)]); };
-      $('#demo-directory').onclick = () => go('users');
+      $('#saved-request').onchange = event => { if (event.target.value !== '') loadRequest(d.scenarios[Number(event.target.value)]); };
+      $('#open-users').onclick = () => go('users');
     } catch (error) { toast(error.message); }
   }
   render = function() {
     const target = page;
     if (target === 'users') page = 'overview';
-    originalRender();
+    baseRender();
     page = target;
     if (!me) return;
-    if (me.demo) {
-      const workspace = $('.workspace');
-      if (workspace) {
-        workspace.textContent = 'AUTHLY Demo';
-        const label = document.createElement('small');
-        label.textContent = 'Fictional workspace - not an Enterprise plan';
-        workspace.append(document.createElement('br'), label);
-      }
-      const banner = document.createElement('div');
-      banner.className = 'demo-banner';
-      banner.textContent = 'LOCAL DEMO - Fictional identities and sample data. Your current console role is ' + me.role + '. Subject attributes in requests do not change your login.';
-      $('main').insertBefore(banner, $('#content'));
-      if (me.tenant === 'acme') {
-        const nav = document.createElement('button');
-        nav.textContent = 'Fictional users';
-        nav.dataset.nav = 'users';
-        nav.onclick = () => go('users');
-        $('nav').append(nav);
-      }
+    const workspace = $('.workspace');
+    if (workspace) {
+      workspace.textContent = me.demo && me.tenant === 'acme' ? 'AUTHLY' : me.tenant;
+      const label = document.createElement('small');
+      label.textContent = 'Workspace';
+      workspace.append(document.createElement('br'), label);
+    }
+    const profile = $('.profile');
+    if (profile) {
+      profile.innerHTML = `<strong>${e(me.name)}</strong><br>${e(roleName(me.role))}<div class="account-actions">${me.demo && me.tenant === 'acme' ? '<button id="switch-account">Cambiar usuario</button>' : ''}<button id="disconnect">Cerrar sesion</button></div>`;
+      $('#switch-account')?.addEventListener('click', () => go('users'));
+      $('#disconnect').onclick = () => { token='';me=null;directory=undefined;sessionStorage.removeItem('authly');login(); };
+    }
+    if (me.demo && me.tenant === 'acme') {
+      const nav = document.createElement('button');
+      nav.textContent = 'Usuarios';
+      nav.dataset.nav = 'users';
+      nav.onclick = () => go('users');
+      $('nav').append(nav);
     }
     if (target === 'users') {
-      $$('nav button').forEach(b => b.classList.toggle('active', b.dataset.nav === 'users'));
-      $('h1').textContent = 'Fictional users and demo sessions';
-      $('header span').textContent = 'Workspace / fictional users';
-      $('#content').innerHTML = '<p>Loading fictional directory...</p>';
+      $$('nav button').forEach(button => button.classList.toggle('active', button.dataset.nav === 'users'));
+      $('h1').textContent = 'Usuarios y permisos';
+      $('.heading p').textContent = 'Consulta las identidades del workspace y evalua sus permisos de acceso.';
+      $('header span').textContent = 'Workspace / Usuarios';
+      $('#content').innerHTML = '<p>Cargando usuarios...</p>';
       usersPage();
     }
     if (target === 'simulator') simulatorTools();

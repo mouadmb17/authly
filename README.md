@@ -1,36 +1,34 @@
 # AUTHLY
 
-Local full-stack ABAC prototype with policy builder, live PDP simulator, audit console and fictional users. Python 3.10+, no dependencies.
+Local full-stack ABAC prototype with policy builder, PDP simulator, audit console and user directory. Python 3.10+, no dependencies.
 
-## Run the complete app
+## Run
 
 ```sh
 python main.py
 ```
 
-Open http://127.0.0.1:8000. **Use main.py**, not the legacy server.py entrypoint. Keep server.py, app.html, main.py, demo.js and demo_data.py together. The extended handler reads HTML explicitly as UTF-8 for Windows.
+Open http://127.0.0.1:8000. Use main.py rather than the legacy server.py entrypoint. Keep server.py, app.html, main.py, demo.js and demo_data.py together. Text files are explicitly read as UTF-8 by the extended entrypoint.
 
-## Fictional identities
+## Interface
 
-Navigation: **Fictional users**.
+Workspace: AUTHLY. Navigation: Usuarios. Switch accounts using Cambiar usuario in the sidebar or the workspace-user table. Solicitudes guardadas loads request attributes into the simulator; it does not change the signed-in user. The evaluate button is above the editor.
 
-| Local demo operator | Workspace role |
+| Local operator | Permission |
 |---|---|
-| Lucia Vega | admin: policies, evaluations, audit, export |
-| Diego Torres | analyst: evaluations, audit, export |
-| Nora Campos | viewer: read only |
+| Lucia Vega | Administrador |
+| Diego Torres | Analista |
+| Nora Campos | Solo lectura |
 
-Use **Use demo session** to switch locally. Tokens are random per server startup; no credentials are committed. Demo login requires loopback and is disabled in non-demo mode.
+The subject directory contains six separate fictional identities with example.com addresses. They are not login accounts. Account permissions and subject attributes are distinct.
 
-Six separate subjects (not login accounts): Alex Morgan, Sara Vidal, Omar Ruiz, Elena Soto, Ines Costa and Bruno Gil. All addresses use example.com. Selecting a subject copies attributes into the simulator and never changes your signed-in operator.
+## Local identity mode and data
 
-Six scenarios cover engineering allow, restricted deny, finance below/above 10000, contractor production deny and default deny. Expected results assume unmodified initial policies. The evaluate button is above the editor.
+AUTHLY_DEMO=1 is the default local testing mode. The uncluttered interface does not repeat demo banners, but the underlying mechanism is unchanged: operator switching is an unauthenticated local testing facility, NOT a production login system. It requires loopback, local Host/Origin checks and is disabled when AUTHLY_DEMO=0. Tokens are random per server startup. No passwords or secrets are committed. Do not expose this identity selector publicly.
 
-## Data
+SQLite authly.db stores policies, audit records and subject fixtures. Initial data includes five policies (one draft), six subjects and six recorded requests. Seeding preserves existing records and policy edits. Seed history remains labeled in the audit trail; removing UI banners does not alter audit evidence. No real personal data is imported. Do not commit databases or secrets.
 
-SQLite authly.db stores policies, audit and demo subjects. First demo startup creates two base policies plus three extension policies (one draft), six subjects and six labeled sample decisions. Extension seeding runs once transactionally and preserves existing records and policy edits. Metrics include labeled seed events. No real personal data is imported. Do not commit databases or secrets.
-
-## Non-demo configuration
+## Non-demo mode
 
 ```sh
 export AUTHLY_DEMO=0
@@ -38,23 +36,19 @@ export AUTHLY_TOKENS='{"REPLACE_WITH_RANDOM_SECRET":{"tenant":"your-workspace","
 python main.py
 ```
 
-HOST defaults to 127.0.0.1, PORT to 8000, AUTHLY_DB to authly.db beside the server. Demo mode must bind to loopback. Configured principals need tenant, name and role (admin/analyst/viewer). No demo directory, login or seed is enabled in non-demo mode.
+Configured principals require tenant, name and admin/analyst/viewer role. HOST defaults to 127.0.0.1; PORT to 8000. AUTHLY_DB selects the SQLite file. No fixture directory or local account switching is enabled in non-demo mode.
 
-## API
+## API and validation
 
-Bearer auth; writes require application/json. Core: /api/me, /api/policies, /api/policies/{id}, /api/decide, /api/stats, /api/audit, /api/audit/export and /api/audit/verify. Updates/deletes require the current policy version. Audit supports q/kind/decision/offset/limit. CSV exports are audited. Decisions accept {"context":{"subject":{},"resource":{},"action":"read","environment":{}}}.
-
-Extended demo: GET /api/demo-data (authenticated acme workspace; no tokens in directory), POST /api/demo-login with {"id":"demo_analyst"} (loopback only). Health and loopback demo bootstrap are unauthenticated.
-
-## Tests and Docker
+Core API: /api/me, /api/policies, /api/policies/{id}, /api/decide, /api/stats, /api/audit, /api/audit/export, /api/audit/verify. Bearer auth; mutations use application/json. Policy writes require current versions. Audit supports q/kind/decision/offset/limit. Local extension routes remain /api/demo-data and /api/demo-login; internal names do not affect interface labels.
 
 ```sh
 python -m unittest -v test_authly test_demo
 docker build -t authly .
 ```
 
-Docker uses non-demo mode: supply AUTHLY_TOKENS, publish port 8000 and mount persistent storage at /data. The patch was checked with three fixture tests, Python compilation and node --check. HTTP integration tests are included but were not executed for this update; browser rendering and Docker were not tested.
+Docker uses non-demo mode: configure AUTHLY_TOKENS, publish port 8000, mount /data. This UI revision passed node --check; browser rendering and end-to-end flows have not been tested.
 
-## Limits
+## Production boundaries
 
-This is a reconstructed functional prototype, not a certified enterprise SaaS. No registration, passwords, invitations, SSO, billing or production user directory. Static tokens and caller-supplied simulator attributes are not production identity verification. Add TLS/production hosting, trusted attribute sources, enforcement in consuming apps, rate limits, scalable indexed storage, backups, monitoring, redaction and retention controls. Local audit chains are not immutable: database administrators can rewrite/truncate them. Use external signed checkpoints and WORM storage for stronger evidence. Audit contains raw attributes; use synthetic data. Live evaluation uses debounced HTTP; dashboard/audit refresh polls every five seconds. No claim of compliance or production readiness.
+Presentation polish does not make this a production SaaS. There is no registration, password authentication, SSO, invitations, billing or production user directory. Add production hosting/TLS, trusted attribute sources, enforcement in consuming apps, rate limiting, scalable indexed storage, backups, monitoring and redaction/retention controls. Caller-supplied simulator attributes are not verified identity. SQLite audit hashes/triggers are not immutable storage; administrators can rewrite/truncate chains. Use external signed checkpoints and WORM storage for stronger evidence. Audit payloads contain raw attributes: use synthetic data. Live evaluation uses debounced HTTP; overview/audit refresh uses polling. No compliance or production-readiness claim.
