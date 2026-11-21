@@ -106,7 +106,9 @@ class API(BaseHTTPRequestHandler):
    import traceback;traceback.print_exc();self.reply(500,{'error':'Internal server error'})
  def route(self,m):
   url=urlparse(self.path);path=url.path;q=parse_qs(url.query)
-  if m=='GET' and path=='/': return self.reply(200,(BASE/'app.html').read_text(),'text/html; charset=utf-8')
+  if m == 'GET' and path == '/':
+   html = (BASE / 'app.html').read_text(encoding='utf-8')     
+   return self.reply(200, html, 'text/html; charset=utf-8')
   if m=='GET' and path=='/api/health': return self.reply(200,{'status':'ok'})
   if m=='GET' and path=='/api/demo':
    if DEMO and self.headers.get('Host','').split(':')[0] in ['localhost','127.0.0.1'] and self.client_address[0]=='127.0.0.1': return self.reply(200,{'token':DEMO_TOKEN})
