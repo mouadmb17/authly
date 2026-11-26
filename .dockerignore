@@ -1,7 +1,6 @@
-__pycache__/
-*.pyc
-*.db
-*.db-wal
-*.db-shm
-.git/
-.env
+node_modules
+authly.db
+__pycache__
+.git
+tests
+docs
