@@ -1,0 +1,10 @@
+{
+  "name": "authly-odrl-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HTTP wrapper around the ODRL Evaluator (odrl-force) used by AUTHLY",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "odrl-evaluator": "0.6.0", "@jeswr/pretty-turtle": "^1.5.0" }
+}

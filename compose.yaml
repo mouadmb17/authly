@@ -1,0 +1,18 @@
+services:
+  engine:
+    build: ./odrl-engine
+    environment:
+      ODRL_ENGINE_HOST: 0.0.0.0
+  app:
+    build: .
+    depends_on: [engine]
+    ports: ["8000:8000"]
+    environment:
+      ODRL_ENGINE_URL: http://engine:8181
+      HOST: 0.0.0.0
+      AUTHLY_LOCAL_LOGIN: "0"
+      AUTHLY_TOKENS: ${AUTHLY_TOKENS:?Define AUTHLY_TOKENS}
+      AUTHLY_DB: /data/authly.db
+    volumes: [authly-data:/data]
+volumes:
+  authly-data:

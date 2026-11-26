@@ -1,54 +1,83 @@
 # AUTHLY
 
-Local full-stack ABAC prototype with policy builder, PDP simulator, audit console and user directory. Python 3.10+, no dependencies.
+Consola de autorización para Northwind Technologies basada en **ODRL 2.2** (W3C). Las decisiones de acceso las calcula un motor ODRL real, [ODRL Evaluator](https://github.com/odrl-force/ODRL-Evaluator) (odrl-force, `odrl-evaluator` 0.6.0, razonador EYE-js). AUTHLY no simula decisiones: si el motor no está disponible, la evaluación falla con 503 y no se registra ninguna decisión.
 
-## Run
+## Cómo funciona
 
-```sh
-python main.py
+1. Personas, recursos, roles, asignaciones y reglas se guardan en SQLite (`authly.db`).
+2. Para cada petición, AUTHLY compila una política `odrl:Set` en Turtle, una petición ODRL y un estado del mundo (fecha actual).
+3. El servicio `odrl-engine` (Node.js) ejecuta ODRL Evaluator y devuelve el informe de cumplimiento (reglas activas/inactivas y premisas).
+4. AUTHLY decide a partir de ese informe: prevalece la prohibición (`odrl:conflict odrl:prohibit`) y, sin permisos activos, se deniega. Esto se muestra en la app como interpretación de AUTHLY.
+
+## Arranque en Windows
+
+Requisitos: [Node.js LTS](https://nodejs.org) y [Python 3.11+](https://www.python.org/downloads/).
+
+Terminal 1, el motor ODRL:
+
+```powershell
+cd odrl-engine
+npm install
+npm start
 ```
 
-Open http://127.0.0.1:8000. Use main.py rather than the legacy server.py entrypoint. Keep server.py, app.html, main.py, demo.js and demo_data.py together. Text files are explicitly read as UTF-8 by the extended entrypoint.
+Terminal 2, la aplicación:
 
-## Interface
+```powershell
+py run.py
+```
 
-Workspace: AUTHLY. Navigation: Usuarios. Switch accounts using Cambiar usuario in the sidebar or the workspace-user table. Solicitudes guardadas loads request attributes into the simulator; it does not change the signed-in user. The evaluate button is above the editor.
+Abre http://127.0.0.1:8000. Comprueba el motor en http://127.0.0.1:8181/health.
 
-| Local operator | Permission |
+## Cuentas
+
+En local puedes cambiar de cuenta desde el menú de usuario (arriba a la derecha):
+
+| Cuenta | Rol | Permisos |
+|---|---|---|
+| Lucía Vega | admin | Todo, incluida la revisión de solicitudes |
+| Diego Torres | analyst | Evaluar, ejecutar pruebas, crear solicitudes |
+| Nora Campos | viewer | Solo lectura |
+
+Fuera de local: `AUTHLY_LOCAL_LOGIN=0` y `AUTHLY_TOKENS='{"<token>": {"id":"lucia","name":"Lucía Vega","role":"admin"}}'`.
+
+## Pruebas
+
+```powershell
+py -m unittest -v
+```
+
+Incluye pruebas del compilador ODRL, de permisos y de concurrencia, y una prueba de integración que ejecuta los 20 casos del conjunto inicial contra el motor real (se omite si el motor está apagado).
+
+## Variables de entorno
+
+| Variable | Por defecto |
 |---|---|
-| Lucia Vega | Administrador |
-| Diego Torres | Analista |
-| Nora Campos | Solo lectura |
+| `ODRL_ENGINE_URL` | `http://127.0.0.1:8181` |
+| `ODRL_ENGINE_TIMEOUT` | `30` (segundos) |
+| `AUTHLY_DB` | `./authly.db` |
+| `HOST` / `PORT` | `127.0.0.1` / `8000` |
+| `AUTHLY_LOCAL_LOGIN` | `1` |
 
-The subject directory contains six separate fictional identities with example.com addresses. They are not login accounts. Account permissions and subject attributes are distinct.
+## Docker
 
-## Local identity mode and data
-
-AUTHLY_DEMO=1 is the default local testing mode. The uncluttered interface does not repeat demo banners, but the underlying mechanism is unchanged: operator switching is an unauthenticated local testing facility, NOT a production login system. It requires loopback, local Host/Origin checks and is disabled when AUTHLY_DEMO=0. Tokens are random per server startup. No passwords or secrets are committed. Do not expose this identity selector publicly.
-
-SQLite authly.db stores policies, audit records and subject fixtures. Initial data includes five policies (one draft), six subjects and six recorded requests. Seeding preserves existing records and policy edits. Seed history remains labeled in the audit trail; removing UI banners does not alter audit evidence. No real personal data is imported. Do not commit databases or secrets.
-
-## Non-demo mode
-
-```sh
-export AUTHLY_DEMO=0
-export AUTHLY_TOKENS='{"REPLACE_WITH_RANDOM_SECRET":{"tenant":"your-workspace","name":"Admin","role":"admin"}}'
-python main.py
+```bash
+docker compose up --build
 ```
 
-Configured principals require tenant, name and admin/analyst/viewer role. HOST defaults to 127.0.0.1; PORT to 8000. AUTHLY_DB selects the SQLite file. No fixture directory or local account switching is enabled in non-demo mode.
+Define `AUTHLY_TOKENS` en el entorno antes de arrancar.
 
-## API and validation
+## API principal
 
-Core API: /api/me, /api/policies, /api/policies/{id}, /api/decide, /api/stats, /api/audit, /api/audit/export, /api/audit/verify. Bearer auth; mutations use application/json. Policy writes require current versions. Audit supports q/kind/decision/offset/limit. Local extension routes remain /api/demo-data and /api/demo-login; internal names do not affect interface labels.
+- `GET /api/health`: estado de la app y del motor.
+- `POST /api/evaluate`: `{person_id, resource_id, action, context:{purpose, spatial, device, payAmount, at}}`.
+- `POST /api/tests/run`: ejecuta las pruebas contra el motor.
+- `GET /api/odrl/policy.ttl`: política ODRL completa en Turtle.
+- `POST /api/odrl/lab`: evalúa Turtle arbitrario (política, petición, estado del mundo).
+- `GET/POST/PUT/DELETE /api/{people|resources|roles|grants|rules|tests}`.
+- `POST /api/requests`, `POST /api/requests/{id}/review`.
+- `GET /api/activity.csv`: registro de actividad (solo inserción).
 
-```sh
-python -m unittest -v test_authly test_demo
-docker build -t authly .
-```
+## Limitaciones conocidas
 
-Docker uses non-demo mode: configure AUTHLY_TOKENS, publish port 8000, mount /data. This UI revision passed node --check; browser rendering and end-to-end flows have not been tested.
-
-## Production boundaries
-
-Presentation polish does not make this a production SaaS. There is no registration, password authentication, SSO, invitations, billing or production user directory. Add production hosting/TLS, trusted attribute sources, enforcement in consuming apps, rate limiting, scalable indexed storage, backups, monitoring and redaction/retention controls. Caller-supplied simulator attributes are not verified identity. SQLite audit hashes/triggers are not immutable storage; administrators can rewrite/truncate chains. Use external signed checkpoints and WORM storage for stronger evidence. Audit payloads contain raw attributes: use synthetic data. Live evaluation uses debounced HTTP; overview/audit refresh uses polling. No compliance or production-readiness claim.
+Ver [docs/ODRL_SUPPORT.md](docs/ODRL_SUPPORT.md). En resumen: el motor no aplica `odrl:conflict`, ni deberes (duties), ni refinamientos, y cada evaluación tarda entre 0,7 y 1,8 s.
