@@ -1,4 +1,4 @@
-import os, tempfile, unittest
+import os, sqlite3, tempfile, unittest
 from authly.store import Store, Problem, missing_context
 from authly.engine import EngineUnavailable
 
@@ -63,7 +63,8 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.code(self.store.evaluate, ANALYST, 'production', data), 503)
 
     def test_missing_context_helper(self):
-        ws = self.store.workspace(self.store.connect(), ('northwind', 'production'))
+        with self.store.connect() as conn:
+            ws = self.store.workspace(conn, ('northwind', 'production'))
         resources = {r['id']: r for r in ws['resources']}
         self.assertEqual(missing_context(ws, resources['inv-3100'], 'approve', {}), [])
         self.assertEqual(missing_context(ws, resources['payroll-2026'], 'read', {}), ['purpose'])
@@ -85,3 +86,9 @@ class StoreTests(unittest.TestCase):
         person = self.store.save(ADMIN, 'production', 'people', {'name': 'Zed', 'email': 'zed@example.com', 'department': 'Ventas'})
         self.store.request(ANALYST, 'production', {'person_id': person['id'], 'role_id': 'employee', 'resource_id': 'handbook', 'reason': 'Prueba'})
         self.assertEqual(self.code(self.store.remove, ADMIN, 'production', 'people', person['id']), 409)
+
+    def test_connection_closes_on_exit(self):
+        with self.store.connect() as conn:
+            conn.execute('SELECT 1')
+        with self.assertRaises(sqlite3.ProgrammingError):
+            conn.execute('SELECT 1')

@@ -88,6 +88,17 @@ def same_requester(doc, user):
     return doc['requested_by'] == user['name']
 
 
+class _Connection(sqlite3.Connection):
+    """`with conn:` in sqlite3 only commits or rolls back. This also closes the connection,
+    so the database file is released (an open handle blocks deleting it on Windows)."""
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 class Store:
     def __init__(self, path, engine=None, tenant='northwind'):
         self.path, self.tenant = str(path), tenant
@@ -95,7 +106,7 @@ class Store:
 
     # ---------- storage ----------
     def connect(self):
-        conn = sqlite3.connect(self.path, timeout=15)
+        conn = sqlite3.connect(self.path, timeout=15, factory=_Connection)
         conn.row_factory = sqlite3.Row
         return conn
 
