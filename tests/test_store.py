@@ -1,5 +1,5 @@
 import os, tempfile, unittest
-from authly.store import Store, Problem
+from authly.store import Store, Problem, missing_context
 from authly.engine import EngineUnavailable
 
 ADMIN = {'name': 'Lucía Vega', 'role': 'admin'}
@@ -49,3 +49,39 @@ class StoreTests(unittest.TestCase):
         kinds = [e['kind'] for e in self.store.snapshot(ADMIN, 'production')['activity']]
         self.assertIn('access.engine_error', kinds)
         self.assertNotIn('access.evaluated', kinds)
+
+    def test_missing_context_denies_without_engine(self):
+        data = {'person_id': 'alex', 'resource_id': 'prod-db', 'action': 'read', 'context': {'spatial': 'eu'}}
+        result = self.store.evaluate(ANALYST, 'production', data)
+        self.assertEqual((result['decision'], result['reason']), ('deny', 'MISSING_CONTEXT'))
+        self.assertEqual(result['missing_context'], ['device'])
+        kinds = [e['kind'] for e in self.store.snapshot(ADMIN, 'production')['activity']]
+        self.assertIn('access.evaluated', kinds)
+
+    def test_complete_context_still_reaches_engine(self):
+        data = {'person_id': 'alex', 'resource_id': 'prod-db', 'action': 'read', 'context': {'spatial': 'eu', 'device': 'managed'}}
+        self.assertEqual(self.code(self.store.evaluate, ANALYST, 'production', data), 503)
+
+    def test_missing_context_helper(self):
+        ws = self.store.workspace(self.store.connect(), ('northwind', 'production'))
+        resources = {r['id']: r for r in ws['resources']}
+        self.assertEqual(missing_context(ws, resources['inv-3100'], 'approve', {}), [])
+        self.assertEqual(missing_context(ws, resources['payroll-2026'], 'read', {}), ['purpose'])
+        self.assertEqual(missing_context(ws, resources['crm'], 'read', {'spatial': 'eu'}), [])
+        self.assertEqual(missing_context(ws, resources['handbook'], 'read', {}), [])
+        no_amount = {**resources['inv-3100'], 'amount': None}
+        self.assertEqual(missing_context(ws, no_amount, 'approve', {}), ['payAmount'])
+
+    def test_self_approval_compares_ids_when_available(self):
+        req = self.store.request({'id': 'diego', 'name': 'Diego Torres', 'role': 'analyst'}, 'production',
+                                 {'person_id': 'omar', 'role_id': 'employee', 'resource_id': 'handbook', 'reason': 'Prueba'})
+        body = {'version': 1, 'outcome': 'approved', 'comment': 'ok'}
+        same_id = {'id': 'diego', 'name': 'Otro nombre', 'role': 'admin'}
+        self.assertEqual(self.code(self.store.review, same_id, 'production', req['id'], body), 403)
+        other_id = {'id': 'lucia', 'name': 'Diego Torres', 'role': 'admin'}
+        self.assertEqual(self.store.review(other_id, 'production', req['id'], body)['status'], 'approved')
+
+    def test_delete_blocked_by_pending_request(self):
+        person = self.store.save(ADMIN, 'production', 'people', {'name': 'Zed', 'email': 'zed@example.com', 'department': 'Ventas'})
+        self.store.request(ANALYST, 'production', {'person_id': person['id'], 'role_id': 'employee', 'resource_id': 'handbook', 'reason': 'Prueba'})
+        self.assertEqual(self.code(self.store.remove, ADMIN, 'production', 'people', person['id']), 409)

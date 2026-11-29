@@ -15,6 +15,7 @@ EDITABLE = {'people', 'resources', 'roles', 'grants', 'rules', 'tests'}
 ENVIRONMENTS = ('production', 'staging')
 DECISIONS = ('allow', 'deny')
 SLUG = re.compile(r'^[a-z0-9][a-z0-9-]{0,59}$')
+CONTEXT_OPERANDS = ('purpose', 'spatial', 'device', 'payAmount')
 
 
 class Problem(Exception):
@@ -61,6 +62,30 @@ def timestamp(value, field):
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def missing_context(ws, resource, action, context):
+    """Context operands required by enabled rules that apply to this access but are absent.
+
+    The ODRL engine treats an absent value as an unsatisfied constraint. For a prohibition
+    that would leave it inactive and could let the access through, so AUTHLY denies first.
+    """
+    present = {key for key in ('purpose', 'spatial', 'device') if context.get(key)}
+    if resource.get('amount') is not None:
+        present.add('payAmount')
+    missing = set()
+    for rule in ws['rules']:
+        operand = rule['left_operand']
+        if rule['enabled'] and operand in CONTEXT_OPERANDS and operand not in present and odrl.applies(rule, action, resource):
+            missing.add(operand)
+    return sorted(missing)
+
+
+def same_requester(doc, user):
+    """True when the reviewer is the person who filed the request (by id when both have one)."""
+    if doc.get('requested_by_id') and user.get('id'):
+        return doc['requested_by_id'] == user['id']
+    return doc['requested_by'] == user['name']
 
 
 class Store:
@@ -249,6 +274,8 @@ class Store:
                 field = {'people': 'person_id', 'resources': 'resource_id', 'roles': 'role_id'}[kind]
                 if any(g[field] == key for g in self.listing(conn, scope, 'grants')):
                     fail(409, 'Tiene asignaciones. Retíralas o desactiva el registro.')
+                if any(r[field] == key and r['status'] == 'pending' for r in self.listing(conn, scope, 'requests')):
+                    fail(409, 'Tiene solicitudes pendientes. Resuélvelas antes de eliminarlo.')
             conn.execute('DELETE FROM objects WHERE tenant=? AND environment=? AND kind=? AND id=?', (*scope, kind, key))
             self.event(conn, scope, user, f'{kind}.deleted', {'id': key, 'before': old})
             return {'deleted': key}
@@ -262,7 +289,7 @@ class Store:
             conn.execute('BEGIN IMMEDIATE')
             grant = self.validate(conn, scope, 'grants', data)
             doc = {**grant, 'id': uuid.uuid4().hex[:12], 'version': 1, 'status': 'pending',
-                   'requested_by': user['name'], 'created_at': now().isoformat()}
+                   'requested_by': user['name'], 'requested_by_id': user.get('id'), 'created_at': now().isoformat()}
             self.put(conn, scope, 'requests', doc)
             self.event(conn, scope, user, 'request.created', {'request': doc})
             return doc
@@ -274,7 +301,7 @@ class Store:
         with self.connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
             doc = self.get(conn, scope, 'requests', key)
-            if doc['requested_by'] == user['name']:
+            if same_requester(doc, user):
                 fail(403, 'No puedes aprobar tu propia solicitud')
             if doc['status'] != 'pending' or data.get('version') != doc['version']:
                 fail(409, 'La solicitud ya no está pendiente')
@@ -310,6 +337,18 @@ class Store:
         resources = {r['id']: r for r in ws['resources']}
         person, resource = people[access['person_id']], resources[access['resource_id']]
         at = datetime.fromisoformat(access['context']['at']) if access['context'].get('at') else now()
+        missing = missing_context(ws, resource, access['action'], access['context'])
+        if missing:
+            return {'decision': 'deny', 'reason': 'MISSING_CONTEXT', 'rules': [], 'active_permissions': [],
+                    'active_prohibitions': [], 'missing_context': missing,
+                    'interpretation': 'Comprobación previa de AUTHLY: falta un dato de contexto que exigen las reglas aplicables ('
+                                      + ', '.join(missing) + '). No se consulta al motor ODRL y se deniega.',
+                    'person': person['name'], 'person_id': person['id'], 'resource': resource['name'],
+                    'resource_id': resource['id'], 'action': access['action'], 'context': access['context'],
+                    'evaluated_at': at.isoformat(),
+                    'engine': {'name': None, 'version': None, 'duration_ms': 0, 'roundtrip_ms': 0},
+                    'odrl': {'policy': '', 'request': '', 'state_of_the_world': '', 'report': ''},
+                    'policy_sha256': None}
         policy, rule_map = odrl.compile_policy(ws, self.policy_iri(environment), resource_ids={resource['id']}, at=at)
         request_id = uuid.uuid4().hex[:12]
         request = odrl.build_request(request_id, person, resource, access['action'], access['context'])
